@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fuga das Backrooms</title>
+<style>
+body{margin:0;background:#3a3214;color:#f3e9a8;font-family:"Courier New",monospace;overflow:hidden}
+#ui{position:fixed;bottom:0;overflow:auto;z-index:1;top:0;left:0;right:0;padding:24px;text-align:center}
+button{font:bold 20px "Courier New",monospace;padding:14px 24px;background:#f3e9a8;color:#3a3214;border:0}
+</style>
+</head>
+<body>
+<div id="ui">
+<h1>Fuga das Backrooms</h1>
+<p>Empurre o chão e as paredes com as mãos. Fuja da criatura. Analógico direito vira.</p>
+<p><input id="code" placeholder="código da sala (vazio = sozinho)" style="font:18px monospace;padding:10px;width:80%;max-width:340px"></p>
+<p>R <input type="range" id="cr" min="0" max="9" value="2"> <b id="crv">2</b></p>
+<p>G <input type="range" id="cg" min="0" max="9" value="7"> <b id="cgv">7</b></p>
+<p>B <input type="range" id="cb" min="0" max="9" value="3"> <b id="cbv">3</b></p>
+<p>Sua cor: <span id="sw" style="display:inline-block;width:48px;height:20px;border:2px solid #fff"></span></p>
+<p id="st"></p>
+<button id="go" disabled>Procurando o óculos…</button>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const T=THREE, V=()=>new T.Vector3(), S=3, H=3;
+const MAP=[
+"###############",
+"#......#......#",
+"#.##.#...#.##.#",
+"#.#..#.#.#..#.#",
+"#....#...#....#",
+"###.###.###.###",
+"#.............#",
+"#.##.#.#.#.##.#",
+"#....#...#....#",
+"#.##...#...##.#",
+"#......#......#",
+"###############"];
+const wall=(i,j)=>!MAP[j]||MAP[j][i]!=='.';
+
+const scene=new T.Scene();
+scene.background=new T.Color(0x6b5f22);
+scene.fog=new T.Fog(0x6b5f22,4,22);
+const cam=new T.PerspectiveCamera(75,innerWidth/innerHeight,.05,60);
+const rig=new T.Group();rig.add(cam);scene.add(rig);
+const ren=new T.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight);ren.xr.enabled=true;
+document.body.appendChild(ren.domElement);
+scene.add(new T.HemisphereLight(0xfff6c0,0x776622,1.6));
+
+function tex(base,line,rx,ry,stripes){
+ const c=document.createElement('canvas');c.width=c.height=128;
+ const g=c.getContext('2d');g.fillStyle=base;g.fillRect(0,0,128,128);g.fillStyle=line;
+ if(stripes)for(let x=0;x<128;x+=16)g.fillRect(x,0,3,128);
+ else for(let n=0;n<900;n++)g.fillRect(Math.random()*128,Math.random()*128,2,2);
+ const t=new T.CanvasTexture(c);t.wrapS=t.wrapT=T.RepeatWrapping;t.repeat.set(rx,ry);
+ t.colorSpace=T.SRGBColorSpace;return t;
+}
+const mat=o=>new T.MeshLambertMaterial(o);
+function add(geo,m,x,y,z,parent=scene){const o=new T.Mesh(geo,m);o.position.set(x,y,z);parent.add(o);return o}
+const W=MAP[0].length*S, D=MAP.length*S;
+add(new T.PlaneGeometry(W,D),mat({map:tex('#8a7a38','#6e602a',20,16)}),W/2,0,D/2).rotation.x=-Math.PI/2;
+add(new T.PlaneGeometry(W,D),mat({color:0xd8cf9a}),W/2,H,D/2).rotation.x=Math.PI/2;
+const wg=new T.BoxGeometry(S,H,S), wm=mat({map:tex('#c9b84f','#b6a443',2,2,true)});
+const lg=new T.BoxGeometry(1.2,.05,.5), lm=new T.MeshBasicMaterial({color:0xfffbe0});
+MAP.forEach((row,j)=>[...row].forEach((c,i)=>{
+ if(c==='#')add(wg,wm,(i+.5)*S,H/2,(j+.5)*S);
+ else if((i+j)%2===0)add(lg,lm,(i+.5)*S,H-.03,(j+.5)*S);
+}));
+
+// empurra uma esfera para fora das paredes
+function push(p,r){
+ let hit=false;const ci=Math.floor(p.x/S),cj=Math.floor(p.z/S);
+ for(let i=ci-1;i<=ci+1;i++)for(let j=cj-1;j<=cj+1;j++){
+  if(!wall(i,j))continue;
+  const dx=p.x-Math.max(i*S,Math.min(p.x,(i+1)*S)), dz=p.z-Math.max(j*S,Math.min(p.z,(j+1)*S));
+  const d=Math.hypot(dx,dz);
+  if(d>0&&d<r){p.x+=dx/d*(r-d);p.z+=dz/d*(r-d);hit=true}
+ }
+ return hit;
+}
+
+const hands=[0,1].map(n=>{
+ const c=ren.xr.getController(n);rig.add(c);
+ const mesh=add(new T.SphereGeometry(.09,12,8),mat({color:0x3377ee}),0,-5,0);
+ return {c,mesh,anchor:null};
+});
+
+const enemy=new T.Group();scene.add(enemy);
+const black=mat({color:0x080808});
+add(new T.CylinderGeometry(.12,.25,1.8,8),black,0,1,0,enemy);
+add(new T.SphereGeometry(.28,12,10),black,0,2.1,0,enemy);
+const eye=new T.MeshBasicMaterial({color:0xffffff,fog:false});
+[-.1,.1].forEach(x=>add(new T.SphereGeometry(.04),eye,x,2.15,.26,enemy));
+
+// multiplayer: o primeiro a entrar na sala vira o anfitrião
+let peer,guest=false,sent=0;
+const links=new Map(), others=new Map();
+const status=t=>document.getElementById('st').textContent=t;
+function avatar(){
+ const g=new T.Group(),m=mat({color:0x33bb55});
+ [.22,.09,.09].forEach(r=>add(new T.SphereGeometry(r,10,8),m,0,-5,0,g));
+ scene.add(g);return g;
+}
+function show(id,a){
+ if(!others.has(id))others.set(id,avatar());
+ others.get(id).children.forEach((o,i)=>o.position.fromArray(a,i*3));
+}
+function drop(id){
+ links.delete(id);const g=others.get(id);
+ if(g){scene.remove(g);others.delete(id)}
+}
+function wire(c){
+ c.on('open',()=>{links.set(c.peer,c);status('Conectado!')});
+ c.on('data',d=>{
+  if(d.gone)return drop(d.gone);
+  if(d.e){enemy.position.x=d.e[0];enemy.position.z=d.e[1];enemy.rotation.y=d.e[2]}
+  const id=d.id||c.peer;show(id,d.a);if(d.c)paint(others.get(id).children[0].material,d.c);
+  if(!guest)links.forEach(o=>{if(o!==c)o.send({id,a:d.a,c:d.c})});
+ });
+ c.on('close',()=>{
+  drop(c.peer);
+  if(guest)status('O anfitrião saiu. Recarregue a página.');
+  else links.forEach(o=>o.send({gone:c.peer}));
+ });
+}
+function join(code){
+ const room='fugabackrooms-'+code;
+ status('Conectando…');
+ peer=new Peer(room);
+ peer.on('open',()=>status('Sala criada. Passe o código aos amigos.'));
+ peer.on('connection',wire);
+ peer.on('error',e=>{
+  if(e.type!=='unavailable-id')return status('Falha na conexão: '+e.type);
+  guest=true;peer=new Peer();
+  peer.on('open',()=>wire(peer.connect(room)));
+  peer.on('error',x=>status('Falha na conexão: '+x.type));
+ });
+}
+
+// cor do jogador: 0 a 9 em cada canal
+let rgb=[2,7,3];
+const paint=(m,c)=>m.color.setRGB(c[0]/9,c[1]/9,c[2]/9,T.SRGBColorSpace);
+function setColor(){
+ rgb=['cr','cg','cb'].map(id=>{const v=+document.getElementById(id).value;document.getElementById(id+'v').textContent=v;return v});
+ hands.forEach(h=>paint(h.mesh.material,rgb));
+ document.getElementById('sw').style.background='rgb('+rgb.map(v=>Math.round(v*255/9))+')';
+}
+['cr','cg','cb'].forEach(id=>document.getElementById(id).oninput=setColor);
+setColor();
+
+const vel=V();let wait=0,turned=false;
+function reset(){
+ rig.position.set(1.5*S,0,1.5*S);rig.rotation.y=Math.PI;vel.set(0,0,0);
+ hands.forEach(h=>h.anchor=null);
+ if(!guest&&!links.size){enemy.position.set(13.5*S,0,10.5*S);wait=8}
+}
+reset();
+
+// caminho mais curto pelo labirinto
+function nextCell(from,to){
+ const key=(i,j)=>i+','+j, seen=new Set([key(...to)]), q=[to];
+ while(q.length){
+  const [i,j]=q.shift();
+  for(const [a,b] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const x=i+a,y=j+b;
+   if(x===from[0]&&y===from[1])return [i,j];
+   if(!wall(x,y)&&!seen.has(key(x,y))){seen.add(key(x,y));q.push([x,y])}
+  }
+ }
+ return to;
+}
+
+const clock=new T.Clock(), head=V(), move=V(), p=V(), up=new T.Vector3(0,1,0);
+ren.setAnimationLoop(()=>{
+ const dt=Math.min(clock.getDelta(),.05);
+ if(ren.xr.isPresenting){
+  rig.updateMatrixWorld(true);cam.getWorldPosition(head);
+  move.set(0,0,0);let touching=0;
+  for(const h of hands){
+   h.c.getWorldPosition(p);
+   p.sub(head).multiplyScalar(1.4).add(head); // braços longos
+   const raw=p.clone();
+   let hit=push(p,.09);
+   if(p.y<.09){p.y=.09;hit=true}
+   if(h.anchor&&raw.distanceTo(h.anchor)>.6)h.anchor=null;
+   if(!h.anchor&&hit)h.anchor=p.clone();
+   if(h.anchor){move.add(h.anchor).sub(raw);touching++}
+   h.mesh.position.copy(h.anchor||p);
+  }
+  if(touching){
+   move.divideScalar(touching).clampLength(0,.3);
+   rig.position.add(move);
+   vel.lerp(move.divideScalar(dt),.3).clampLength(0,6);
+  }else{
+   vel.y-=9.8*dt;rig.position.addScaledVector(vel,dt);
+  }
+  if(rig.position.y<-.7){ // altura de gorila
+   rig.position.y=-.7;vel.y=Math.max(0,vel.y);
+   const f=Math.exp(-5*dt);vel.x*=f;vel.z*=f;
+  }
+  rig.updateMatrixWorld(true);cam.getWorldPosition(head);
+  p.copy(head);
+  if(push(p,.25)){rig.position.x+=p.x-head.x;rig.position.z+=p.z-head.z}
+  if(head.y>H-.2){rig.position.y-=head.y-(H-.2);vel.y=Math.min(0,vel.y)}
+
+  const src=[...ren.xr.getSession().inputSources].find(s=>s.handedness==='right');
+  const x=src?.gamepad?.axes[2]||0;
+  if(Math.abs(x)>.7&&!turned){
+   const a=-Math.sign(x)*Math.PI/4;
+   rig.position.sub(p).applyAxisAngle(up,a).add(p);rig.rotation.y+=a;
+   hands.forEach(h=>h.anchor=null);turned=true;
+  }
+  if(Math.abs(x)<.3)turned=false;
+
+  sent+=dt;
+  if(links.size&&sent>.05){
+   sent=0;const a=[...head.toArray()];
+   cam.getWorldPosition(p);a.splice(0,3,...p.toArray());
+   hands.forEach(h=>a.push(...h.mesh.position.toArray()));
+   const msg={a,c:rgb};
+   if(!guest){msg.e=[enemy.position.x,enemy.position.z,enemy.rotation.y];msg.id='host'}
+   links.forEach(c=>c.send(msg));
+  }
+  cam.getWorldPosition(p);
+  if(guest&&Math.hypot(p.x-enemy.position.x,p.z-enemy.position.z)<.6)reset();
+  wait-=dt;
+  if(!guest&&wait<0){
+   const cell=v=>[Math.floor(v.x/S),Math.floor(v.z/S)];
+   const me=p.clone();let near=p;
+   others.forEach(g=>{const q=g.children[0].position;if(q.distanceTo(enemy.position)<near.distanceTo(enemy.position))near=q});
+   const e=cell(enemy.position), t=cell(near);
+   let tx=near.x,tz=near.z;
+   if(e+''!==t+''){const n=nextCell(e,t);tx=(n[0]+.5)*S;tz=(n[1]+.5)*S}
+   const dx=tx-enemy.position.x,dz=tz-enemy.position.z,d=Math.hypot(dx,dz)||1;
+   const step=Math.min(d,1.8*dt);
+   enemy.position.x+=dx/d*step;enemy.position.z+=dz/d*step;
+   enemy.rotation.y=Math.atan2(dx,dz);
+   if(Math.hypot(me.x-enemy.position.x,p.z-enemy.position.z)<.6)reset();
+  }
+ }
+ ren.render(scene,cam);
+});
+
+const go=document.getElementById('go');
+navigator.xr?.isSessionSupported('immersive-vr').then(ok=>{
+ go.textContent=ok?'Entrar em VR':'Abra no navegador do Quest';go.disabled=!ok;
+});
+if(!navigator.xr)go.textContent='Abra no navegador do Quest';
+go.onclick=async()=>{
+ const code=document.getElementById('code').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+ if(code&&!peer)join(code);
+ const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+ await ren.xr.setSession(s);reset();
+};
+</script>
+</body>
+</html>
